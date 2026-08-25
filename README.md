@@ -21,8 +21,8 @@ python --version
 In Terminal, run:
 
 ```bash
-git clone https://github.com/MAL19INDUSTRIES/JARVIS-OS-V.2.git
-cd JARVIS-OS-V.2
+git clone https://github.com/parthbhat-stack08/jarvis-39.git
+cd jarvis-39
 python scripts/setup_jarvis.py
 ```
 
