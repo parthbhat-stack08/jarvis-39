@@ -586,14 +586,18 @@ TOOL_DECLARATIONS = [
             "Controls the computer: volume, brightness, window management, keyboard shortcuts, "
             "typing text on screen, closing apps, fullscreen, dark mode, WiFi, restart, shutdown, "
             "scrolling, tab management, zoom, screenshots, lock screen, refresh/reload page. "
+            "For window-specific commands such as 'minimize Chrome', 'maximize Notepad', or 'close VS Code', pass the application name in app_name and use the corresponding window action. "
+            "Do not use jarvis_ui_control for another application's window. "
             "Use for ANY single computer control command. NEVER route to agent_task."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "The action to perform"},
+                "action":      {"type": "STRING", "description": "The action to perform. For a specific app/window use minimize_window, maximize_window, or close_window."},
                 "description": {"type": "STRING", "description": "Natural language description of what to do"},
-                "value":       {"type": "STRING", "description": "Optional value: volume level, text to type, etc."}
+                "value":       {"type": "STRING", "description": "Optional value: volume level, text to type, etc."},
+                "app_name":    {"type": "STRING", "description": "Target application/window name for window-specific actions, e.g. Chrome or Notepad."},
+                "target":      {"type": "STRING", "description": "Target window title fragment; prefer app_name when the user names an app."}
             },
             "required": []
         }
@@ -1758,10 +1762,23 @@ class JarvisLive:
                 jarvis_speaking = self._is_speaking
             if not jarvis_speaking and not self.ui.muted:
                 data = indata.tobytes()
-                loop.call_soon_threadsafe(
-                    self.out_queue.put_nowait,
-                    {"data": data, "mime_type": "audio/pcm"}
-                )
+                payload = {"data": data, "mime_type": "audio/pcm"}
+
+                def enqueue_audio():
+                    try:
+                        self.out_queue.put_nowait(payload)
+                    except asyncio.QueueFull:
+                        # Drop stale audio instead of raising QueueFull from the PortAudio callback.
+                        try:
+                            self.out_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            pass
+                        try:
+                            self.out_queue.put_nowait(payload)
+                        except asyncio.QueueFull:
+                            pass
+
+                loop.call_soon_threadsafe(enqueue_audio)
 
         try:
             with sd.InputStream(

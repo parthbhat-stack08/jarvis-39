@@ -208,11 +208,76 @@ def full_screen():
     if _OS == "Darwin": pyautogui.hotkey("ctrl", "command", "f")
     else:               pyautogui.press("f11")
 
-def minimize_window():
+def _windows_find_window(title_fragment: str):
+    """Find the first visible top-level Windows window containing the title fragment."""
+    if _OS != "Windows":
+        return None
+    title_fragment = str(title_fragment or "").strip().lower()
+    if not title_fragment:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        matches = []
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @EnumWindowsProc
+        def callback(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            if title_fragment in buf.value.lower():
+                matches.append(hwnd)
+                return False
+            return True
+        user32.EnumWindows(callback, 0)
+        return matches[0] if matches else None
+    except Exception as e:
+        print(f"[Settings] Window lookup failed: {e}")
+        return None
+
+
+def _windows_window_action(action: str, target: str) -> bool:
+    """Apply a window action to a specifically named Windows window."""
+    if _OS != "Windows" or not target:
+        return False
+    hwnd = _windows_find_window(target)
+    if not hwnd:
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        constants = {"minimize": 6, "maximize": 3, "restore": 9}
+        if action in constants:
+            user32.ShowWindow(hwnd, constants[action])
+        elif action == "close":
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+        elif action == "focus":
+            user32.ShowWindow(hwnd, 9)
+            user32.SetForegroundWindow(hwnd)
+        else:
+            return False
+        time.sleep(0.25)
+        return True
+    except Exception as e:
+        print(f"[Settings] Targeted window action failed: {e}")
+        return False
+
+
+def minimize_window(target: str | None = None):
+    if target and _windows_window_action("minimize", target):
+        return
     if _OS == "Darwin": pyautogui.hotkey("command", "m")
     else:               pyautogui.hotkey("win", "down")
 
-def maximize_window():
+
+def maximize_window(target: str | None = None):
+    if target and _windows_window_action("maximize", target):
+        return
     if _OS == "Darwin":
         subprocess.run(["osascript", "-e",
             'tell application "System Events" to keystroke "f" '
@@ -226,6 +291,12 @@ def maximize_window():
                 capture_output=True)
         except Exception:
             pyautogui.hotkey("super", "up")
+
+
+def close_target_window(target: str | None = None):
+    if target and _windows_window_action("close", target):
+        return
+    close_app()
 
 def snap_left():
     if _OS == "Windows":
@@ -545,11 +616,14 @@ ACTION_MAP: dict[str, callable] = {
     "play_pause":          pause_video,
     "close_app":           close_app,
     "close_window":        close_window,
+    "close_target":        close_target_window,
     "quit_app":            quit_app,
     "full_screen":         full_screen,
     "fullscreen":          full_screen,
     "minimize":            minimize_window,
+    "minimize_window":     minimize_window,
     "maximize":            maximize_window,
+    "maximize_window":     maximize_window,
     "snap_left":           snap_left,
     "snap_right":          snap_right,
     "switch_window":       switch_window,
@@ -681,6 +755,16 @@ def computer_settings(
             value = detected.get("value")
 
     action = raw_action.lower().strip().replace(" ", "_").replace("-", "_")
+    target = str(params.get("app_name") or params.get("target") or "").strip()
+    if not target and description:
+        m = re.search(
+            r"\b(?:minimize|maximize|restore|close|focus|switch to|bring up|bring to front)\s+(?:the\s+)?(.+?)\s*$",
+            description, re.I,
+        )
+        if m:
+            candidate = m.group(1).strip(" .!?\"'")
+            if candidate and candidate.lower() not in {"window", "it", "this", "yourself", "jarvis"}:
+                target = candidate
 
     if not action:
         return "No action could be determined."
@@ -747,15 +831,20 @@ def computer_settings(
         return f"Unknown action: '{raw_action}'."
 
     try:
-        if action in ("quit_app", "close_app", "close_window"):
-            app_name = str(
-                params.get("app_name")
-                or value
-                or description
-                or ""
-            ).strip()
+        if action in ("minimize", "minimize_window"):
+            minimize_window(target or None)
+            return f"Minimized {target}." if target else "Done: minimize."
 
-            # If user named an app on macOS, target that app directly.
+        if action in ("maximize", "maximize_window"):
+            maximize_window(target or None)
+            return f"Maximized {target}." if target else "Done: maximize."
+
+        if action in ("close_target", "close_app", "close_window") and target and _OS == "Windows":
+            if _windows_window_action("close", target):
+                return f"Closed {target}."
+
+        if action in ("quit_app", "close_app", "close_window"):
+            app_name = str(params.get("app_name") or value or "").strip()
             if _OS == "Darwin" and app_name:
                 quit_app(app_name)
                 return f"Closed app: {app_name}."
