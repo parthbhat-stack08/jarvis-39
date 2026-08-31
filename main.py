@@ -7,7 +7,16 @@ import sys
 import traceback
 from pathlib import Path
 
-import sounddevice as sd
+# sounddevice depends on the native PortAudio library. GitHub Actions/headless
+# environments may not have PortAudio installed, so do not make importing JARVIS
+# fail just because microphone/audio hardware is unavailable.
+try:
+    import sounddevice as sd
+    _SOUNDDEVICE_IMPORT_ERROR = None
+except (ImportError, OSError) as exc:
+    sd = None
+    _SOUNDDEVICE_IMPORT_ERROR = exc
+
 from google import genai
 from google.genai import types
 from api import status as jarvis_status
@@ -176,6 +185,17 @@ def wait_for_startup_claps(
         return True
 
     required = max(1, int(required))
+
+    # Headless/CI environments can import JARVIS without PortAudio. On a real
+    # machine, sounddevice is available and the normal microphone path remains
+    # unchanged.
+    if sd is None and stream_factory is None:
+        print(f"[JARVIS] ⚠️ Audio input unavailable: {_SOUNDDEVICE_IMPORT_ERROR}")
+        if os.environ.get("JARVIS_REQUIRE_CLAP_GATE", "").strip().lower() not in {"1", "true", "yes", "on"}:
+            print("[JARVIS] ⚠️ Continuing without the clap gate.")
+            return True
+        return False
+
     stream_factory = stream_factory or sd.InputStream
     try:
         import numpy as np
